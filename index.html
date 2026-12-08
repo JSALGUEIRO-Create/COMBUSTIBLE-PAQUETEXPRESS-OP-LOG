@@ -1910,7 +1910,7 @@ function ensureFilters(a) {
 /* ---------- Rendimientos Logística ---------- */
 // Todas las unidades Kenworth / KW son el mismo modelo: un solo concepto
 function mkNorm(m) { const s = String(m || '').replace(/\s+/g, ' ').trim(); return /KENWORTH|^KW\b|\bKW\b/i.test(s) ? 'KENWORTH CUMMINS X15' : s; }
-function sm(m) { return mkNorm(m).replace('FREIGHTLINER CASCADIA DETROIT DIESEL', 'Cascadia').replace('INTERNACIONAL', 'Intl').replace('KENWORTH', 'KW').replace('AUTOMATICO', 'aut.').replace(/ 450 HP/, ''); }
+function sm(m) { return mkNorm(m).replace(/\s+/g, ' ').replace('FREIGHTLINER CASCADIA DETROIT DIESEL', 'Cascadia').replace(/INTERNACIONAL|INTERNATIONAL/, 'Intl').replace('KENWORTH', 'KW').replace('AUTOMATICO', 'aut.').replace(/ 450 HP/, ''); }
 function modalidad(r) { if (r.full === null && r.senc === null) return 'S/D'; if ((r.full || 0) >= 0.7) return 'FULL'; if ((r.senc || 0) >= 0.7) return 'SENCILLO'; return 'MIXTO'; }
 function logSrc() { return S.toggles.logSrc || 'S'; }
 // Ideal ponderado por modalidad: litros ideales = km·%Full / idealFull + km·%Sencillo / idealSenc
@@ -2274,7 +2274,7 @@ function ralRows(a, from, to, noGeo) {
 }
 function placeOf(r) { if (!/fuera/i.test(r.geo)) return r.geo; const p = r.ubic.split(',').map(x => x.trim()); return 'Fuera · ' + (p.length >= 3 ? p[p.length - 3] + ', ' + p[p.length - 2] : r.ubic); }
 function ralStats(rows) { const l = sum(rows, 'lts'), mins = sum(rows, 'min'); return { ev: rows.length, lts: l, h: mins / 60, veh: new Set(rows.map(r => r.veh)).size, prom: div(mins, rows.length), lph: div(l, mins / 60), pFuera: div(rows.filter(r => /fuera/i.test(r.geo)).length, rows.length) }; }
-function hmm(min) { const h = Math.floor(min / 60), m = Math.round(min % 60); return h + ':' + String(m).padStart(2, '0') + ' h'; }
+function hmm(min) { min = Math.round(min || 0); const h = Math.floor(min / 60), m = min % 60; return h + ':' + String(m).padStart(2, '0') + ' h'; }
 
 function viewRal(a) {
   const f = S.f[a]; const ds = a + '_ral';
@@ -6486,6 +6486,12 @@ function fmResultOps(R) {
 document.addEventListener('change', e => { const t = e.target; if (!t || !t.matches || !t.matches('input[data-fm-ideal]')) return; const v = +t.value; if (v > 0) FM.idealOv[t.getAttribute('data-fm-ideal')] = v; else delete FM.idealOv[t.getAttribute('data-fm-ideal')]; if (FM.res && FM.res.comb) { FM.res = fmCalcOps(FM.res.comb); render(); } }, true);
 
 /* ===================== Generar correo de Rendimientos y Combustible ===================== */
+const RM_BLOCKS = {
+  log: [['acc', '✅ Acciones requeridas'], ['uni', '🧾 Universo de unidades (tractos, sin Wialon, Torton/Kalmar)'], ['tend', '📈 Tendencia 6 meses'], ['reg', '🗺️ Regiones / zonas'], ['marca', 'Marca / motor'], ['mod', 'Modalidad Full / Sencillo / Mixto'], ['sem', '🚦 Semáforo de unidades'], ['crit', '🚨 Unidades críticas'], ['best', '⭐ Unidades destacadas'], ['fuera', 'Unidades fuera de evaluación'], ['wia', '📡 Tractos que no reportan Wialon'], ['tk', '🚚 Torton y Kalmar'], ['sams', 'Samsara contra cálculo manual'], ['ral', '⏱️ Ralentí a detalle'], ['chof', '👤 Choferes'], ['comb', '⛽ Combustible por fuente'], ['auto', 'Precio por sitio de autoconsumo'], ['creg', 'Gasto por región'], ['cpu', 'Unidades con mayor gasto'], ['anom', 'Anomalías del Centinela']],
+  ops: [['acc', '✅ Acciones requeridas'], ['uni', '🧾 Universo de unidades (diésel, gasolina, casos especiales)'], ['tend', '📈 Tendencia 6 meses'], ['reg', '🗺️ Regiones'], ['comb2', 'Diésel contra gasolina'], ['tipo', 'Tipo de unidad'], ['tec', 'Tecnología'], ['suc', 'Sucursales'], ['sem', '🚦 Semáforo de unidades'], ['crit', '🚨 Unidades críticas'], ['best', '⭐ Unidades destacadas'], ['fuera', 'Unidades fuera de evaluación'], ['ral', '⏱️ Ralentí a detalle'], ['chof', '👤 Choferes'], ['comb', '⛽ Combustible por fuente'], ['auto', 'Precio por sitio de autoconsumo'], ['est', 'Estaciones EDENRED'], ['creg', 'Gasto por región'], ['cpu', 'Unidades con mayor gasto'], ['casos', '🔎 Casos a revisar'], ['anom', 'Anomalías del Centinela']]
+};
+const RM_GN = { 'Tractos': 'tractos', 'No reporta Wialon': 'tractos que no reportan Wialon', 'Torton / Kalmar': 'torton y kalmar', 'Diésel': 'de diésel', 'Gasolina': 'de gasolina', 'Casos especiales': 'casos especiales' };
+function rmB(cfg, k) { return !cfg.blk || cfg.blk[k] !== false; }
 function rmPeriods(a) { return Array.from(new Set(AREA_DS[a].rend.flatMap(periodsOf))).sort().reverse(); }
 function openMailRend(a) {
   const ps = rmPeriods(a); if (!ps.length) { toast('No hay rendimientos cargados de ' + AREA_NAME[a], 'warn'); return; }
@@ -6497,11 +6503,15 @@ function openMailRend(a) {
     '<div class="e3w-sec"><b>1 · Mes a reportar</b><div class="e3w-grid"><label>Mes<select id="mrP">' + ps.map(p => '<option value="' + p + '"' + (p === cur ? ' selected' : '') + '>' + perLabel(p) + '</option>').join('') + '</select></label><label>Detalle de unidades<select id="mrN"><option value="10">Top 10</option><option value="15" selected>Top 15</option><option value="25">Top 25</option><option value="40">Top 40</option></select></label></div><p class="note" style="margin-top:8px">Se compara contra el mes anterior y se incluye la tendencia de los últimos 6 meses.</p></div>' +
     '<div class="e3w-sec"><b>2 · Correo</b><div class="e3w-grid"><label>Para<input type="text" id="mrTo" placeholder="correo1@paquetexpress.com.mx; correo2@…" value="' + esc(mem.to || '') + '"></label><label>CC<input type="text" id="mrCc" placeholder="opcional" value="' + esc(mem.cc || '') + '"></label></div><div class="e3w-grid" style="margin-top:10px"><label>Fecha límite para el plan de acción<input type="date" id="mrLim" value="' + addDays(new Date().toISOString().slice(0, 10), 5) + '"></label><label>Mensaje adicional (opcional)<input type="text" id="mrNota" placeholder="Ej. Revisar en la junta regional del lunes" value="' + esc(mem.nota || '') + '"></label></div>' +
     '<div class="e3w-chips" style="margin-top:12px"><label class="e3chip"><input type="checkbox" id="mrX" checked><span>📎 Adjuntar Excel con el detalle (regiones, unidades, combustible)</span></label></div></div>' +
-    '<p class="note">Incluye: resumen ejecutivo, acciones requeridas, tendencia, cumplimiento por región' + (a === 'log' ? ', marca/motor y modalidad Full/Sencillo' : ', tipo de unidad, tecnología y sucursales') + ', unidades críticas y destacadas, gasto y precio del combustible por fuente y sitio, y casos a revisar. Se descarga un <b>.eml</b> que Outlook abre como borrador.</p></div><footer><span class="e3hint">Destinatarios y mensaje se recuerdan para la próxima vez</span><button class="btn ghost" data-act="closeModal">Cancelar</button><button class="btn e3go" id="mrGo">✉ Generar correo</button></footer></div>';
+    '<div class="e3w-sec"><b>3 · Bloques del correo</b><p class="note" style="margin:4px 0 8px">El resumen ejecutivo siempre va. Quita la marca del bloque que no quieras enviar.</p><div class="e3w-chips" id="mrBlk">' + RM_BLOCKS[a].map(([k, l]) => '<label class="e3chip"><input type="checkbox" data-blk="' + k + '"' + (mem.blk && mem.blk[k] === false ? '' : ' checked') + '><span>' + l + '</span></label>').join('') + '</div><div style="margin-top:8px;display:flex;gap:8px"><button class="btn ghost" type="button" id="mrAll">Marcar todos</button><button class="btn ghost" type="button" id="mrNone">Quitar todos</button></div></div>' +
+    '<p class="note" style="display:none">Incluye: resumen ejecutivo, acciones requeridas, tendencia, cumplimiento por región' + (a === 'log' ? ', marca/motor y modalidad Full/Sencillo' : ', tipo de unidad, tecnología y sucursales') + ', unidades críticas y destacadas, gasto y precio del combustible por fuente y sitio, y casos a revisar. Se descarga un <b>.eml</b> que Outlook abre como borrador.</p></div><footer><span class="e3hint">Destinatarios y mensaje se recuerdan para la próxima vez</span><button class="btn ghost" data-act="closeModal">Cancelar</button><button class="btn e3go" id="mrGo">✉ Generar correo</button></footer></div>';
   m.classList.add('open');
+  const blkSet = v => document.querySelectorAll('#mrBlk input').forEach(i => { i.checked = v; });
+  $('#mrAll').onclick = () => blkSet(true); $('#mrNone').onclick = () => blkSet(false);
   $('#mrGo').onclick = () => {
-    const cfg = { a, p: $('#mrP').value, top: +$('#mrN').value, to: $('#mrTo').value.trim(), cc: $('#mrCc').value.trim(), lim: $('#mrLim').value, nota: $('#mrNota').value.trim(), xlsx: $('#mrX').checked, region: 'ALL', suc: 'ALL' };
-    mailStore(a + 'r', { to: cfg.to, cc: cfg.cc, nota: cfg.nota });
+    const blk = {}; document.querySelectorAll('#mrBlk input').forEach(i => { blk[i.dataset.blk] = i.checked; });
+    const cfg = { a, p: $('#mrP').value, top: +$('#mrN').value, to: $('#mrTo').value.trim(), cc: $('#mrCc').value.trim(), lim: $('#mrLim').value, nota: $('#mrNota').value.trim(), xlsx: $('#mrX').checked, region: 'ALL', suc: 'ALL', blk };
+    mailStore(a + 'r', { to: cfg.to, cc: cfg.cc, nota: cfg.nota, blk });
     const b = $('#mrGo'); b.disabled = true; b.textContent = 'Armando el análisis…';
     setTimeout(async () => { try { await buildMailRend(cfg); } catch (e) { console.error(e); toast('No se pudo generar: ' + e.message, 'warn'); b.disabled = false; b.textContent = '✉ Generar correo'; } }, 40);
   };
@@ -6523,12 +6533,12 @@ function rmCalc(cfg) {
     const byR = withPrev(agg(rows, kReg), prv ? agg(prv.rows, kReg) : null).filter(x => x.n);
     const groups = [];
     if (isL) {
-      groups.push({ t: 'Cumplimiento por marca / motor', lab: 'Marca / motor', list: withPrev(aggLog(rows, r => sm(r.marca)), prv ? aggLog(prv.rows, r => sm(r.marca)) : null) });
-      groups.push({ t: 'Full contra Sencillo', lab: 'Modalidad', list: withPrev(aggLog(rows, modalidad), prv ? aggLog(prv.rows, modalidad) : null).filter(x => x.n !== 'S/D') });
+      groups.push({ k: 'marca', t: 'Cumplimiento por marca / motor', lab: 'Marca / motor', list: withPrev(aggLog(rows, r => sm(r.marca)), prv ? aggLog(prv.rows, r => sm(r.marca)) : null) });
+      groups.push({ k: 'mod', t: 'Full, Sencillo y Mixto', lab: 'Modalidad', list: withPrev(aggLog(rows, modalidad), prv ? aggLog(prv.rows, modalidad) : null).filter(x => x.n !== 'S/D') });
     } else {
-      groups.push({ t: 'Diésel contra gasolina', lab: 'Combustible', list: withPrev(aggOps(rows, r => r.comb === 'GASOLINA' ? 'Gasolina' : 'Diésel'), prv ? aggOps(prv.rows, r => r.comb === 'GASOLINA' ? 'Gasolina' : 'Diésel') : null) });
-      groups.push({ t: 'Cumplimiento por tipo de unidad', lab: 'Tipo de unidad', list: withPrev(aggOps(rows, r => r.desc), prv ? aggOps(prv.rows, r => r.desc) : null).filter(x => x.u >= 3) });
-      groups.push({ t: 'Por tecnología', lab: 'Tecnología', list: withPrev(aggOps(rows, tecOps), prv ? aggOps(prv.rows, tecOps) : null) });
+      groups.push({ k: 'comb2', t: 'Diésel contra gasolina', lab: 'Combustible', list: withPrev(aggOps(rows, r => r.comb === 'GASOLINA' ? 'Gasolina' : 'Diésel'), prv ? aggOps(prv.rows, r => r.comb === 'GASOLINA' ? 'Gasolina' : 'Diésel') : null) });
+      groups.push({ k: 'tipo', t: 'Cumplimiento por tipo de unidad', lab: 'Tipo de unidad', list: withPrev(aggOps(rows, r => r.desc), prv ? aggOps(prv.rows, r => r.desc) : null).filter(x => x.u >= 3) });
+      groups.push({ k: 'tec', t: 'Por tecnología', lab: 'Tecnología', list: withPrev(aggOps(rows, tecOps), prv ? aggOps(prv.rows, tecOps) : null) });
     }
     let sucs = null, sucAll = []; if (!isL) { sucAll = withPrev(aggOps(rows, r => r.suc), prv ? aggOps(prv.rows, r => r.suc) : null); const s = sucAll.slice().filter(x => x.u >= 3 && x.cump); sucs = { top: s.slice(0, 10), bot: s.slice(-10).reverse(), probl: s.filter(x => x.pBajo !== null).sort((x, y) => y.pBajo - x.pBajo || y.lExc - x.lExc).slice(0, 10) }; }
     const U = cur.units.map(u => ({ id: isL ? u.eco : u.movil, reg: isL ? u.zona : u.region, suc: isL ? '' : u.suc, tipo: isL ? u.marca + (u.mod ? ' · ' + u.mod : '') : u.desc, km: u.km, lts: u.lts, rend: u.rend, ideal: u.ideal, cump: u.cump, exc: u.exc, excImp: u.excImp }));
@@ -6556,8 +6566,147 @@ function rmCalc(cfg) {
     let prsc = 0; if (!isL) { const all = opsRendRows(p, { allCasos: true, ignoreRegion: true }); csr = all.filter(r => r.caso === 'CSR').sort((x, y) => y.lts - x.lts); rsc = all.filter(r => r.caso === 'RSC').sort((x, y) => y.km - x.km); if (hasP) prsc = sum(opsRendRows(pp, { allCasos: true, ignoreRegion: true }).filter(r => r.caso === 'RSC'), 'km'); }
     else sams = rows.filter(r => r.rendS && r.rendM && Math.abs(r.rendS / r.rendM - 1) > 0.1);
     let an = null; try { const A = anomalies(a, p + '-01', monthEnd(p)).list.filter(x => x.sev === 3); an = { n: A.length, m: sum(A, 'monto') }; } catch (e) { }
-    return { a, p, pp, hasP, prsc, estA, estT, estCaras, st, pst, byR, groups, sucs, sucAll, U, stc, crit, best, excL, excM, trend, C, cs, pcs, fu, pA, pE, ahorro, sitios, autoS, cReg, cpu, csr, rsc, sams, an, isL };
+    const XT = rmExtra(a, p, pp, rows, cur.units, cs, st);
+    return Object.assign({ a, p, pp, hasP, prsc, estA, estT, estCaras, st, pst, byR, groups, sucs, sucAll, U, stc, crit, best, excL, excM, trend, C, cs, pcs, fu, pA, pE, ahorro, sitios, autoS, cReg, cpu, csr, rsc, sams, an, isL }, XT);
   });
+}
+function rmExtra(a, p, pp, rows, units, cs, st) {
+  const isL = a === 'log', minKm = isL ? setting('minKmLog') : setting('minKmOps'); const ev = new Set(units.map(u => isL ? u.eco : u.movil));
+  const O = {};
+  if (isL) {
+    const raw = rowsOf('log_rend', p).map(r => Object.assign({}, r, { zona: normZona(r.zona) }));
+    const grp = r => r.tipo !== 'TRACTO' ? 'Torton / Kalmar' : r.wialon ? 'No reporta Wialon' : 'Tractos';
+    const lsOf = r => r.rendS > 0 && r.km > 0 ? r.km / r.rendS : (r.lts || 0);
+    O.uni = ['Tractos', 'No reporta Wialon', 'Torton / Kalmar'].map(n => { const g = raw.filter(r => grp(r) === n); const km = sum(g, 'km'); const l = sum(g, lsOf); return { n, u: g.length, ev: g.filter(r => ev.has(r.eco)).length, km, lts: l, rend: div(km, l), imp: sum(g, 'imp') }; });
+    O.uniTot = raw.length;
+    const why = r => r.tipo !== 'TRACTO' ? 'Torton / Kalmar (sin ideal de tracto)' : !(r.km > 0) ? 'Sin kilómetros en el mes' : r.km < minKm ? 'Bajo recorrido (menos de ' + F.n0(minKm) + ' km)' : !(r.lts > 0) ? 'Sin consumo registrado' : 'Sin % Full / Sencillo para su ideal';
+    O.fuera = raw.filter(r => r.tipo === 'TRACTO' && !ev.has(r.eco)).map(r => ({ id: r.eco, reg: r.zona, tipo: sm(r.marca), km: r.km || 0, lts: lsOf(r), rend: div(r.km, lsOf(r)), why: why(r), hoja: grp(r) })).sort((x, y) => y.km - x.km);
+    O.tk = raw.filter(r => r.tipo !== 'TRACTO').map(r => { const l = lsOf(r); return { id: r.eco, tipo: r.tipo, marca: sm(r.marca), reg: r.zona, km: r.km || 0, lts: l, rend: div(r.km, l), imp: r.imp || 0 }; }).sort((x, y) => (x.rend || 0) - (y.rend || 0));
+    O.tkAgg = Array.from(groupBy(O.tk, r => r.marca)).map(([n, g]) => { const km = sum(g, 'km'), l = sum(g, 'lts'); return { n, u: g.length, km, lts: l, rend: div(km, l), imp: sum(g, 'imp') }; }).sort((x, y) => y.km - x.km);
+    const wr = rows.filter(r => r.wialon);
+    O.wia = wr.map(r => ({ id: r.eco, reg: r.zona, tipo: sm(r.marca) + ' · ' + modalidad(r), km: r.km, lts: r.lts, rend: r.rend, ideal: r.ideal, cump: r.ideal && r.lts ? (r.km / r.lts) / r.ideal : null })).sort((x, y) => (x.cump || 9) - (y.cump || 9));
+    O.wiaAgg = wr.length ? aggLog(wr, () => 'T')[0] : null;
+    O.samsL = rows.filter(r => r.rendS > 0 && r.rendM > 0 && r.km >= 1000 && Math.abs(r.rendS / r.rendM - 1) > 0.1).map(r => ({ id: r.eco, reg: r.zona, tipo: sm(r.marca), km: r.km, rS: r.rendS, rM: r.rendM, d: r.rendS / r.rendM - 1 })).sort((x, y) => Math.abs(y.d) - Math.abs(x.d));
+    O.zm = aggLog(rows, r => r.zona + ' · ' + modalidad(r)).filter(x => x.u >= 3 && x.cump).sort((x, y) => x.cump - y.cump);
+  } else {
+    const all = opsRendRows(p, { allCasos: true, ignoreRegion: true });
+    const grp = r => r.caso !== 'N' ? 'Casos especiales' : r.comb === 'GASOLINA' ? 'Gasolina' : 'Diésel';
+    O.uni = ['Diésel', 'Gasolina', 'Casos especiales'].map(n => { const g = all.filter(r => grp(r) === n); const km = sum(g, 'km'), l = sum(g, 'lts'); return { n, u: g.length, ev: g.filter(r => ev.has(r.movil)).length, km, lts: l, rend: div(km, l), imp: sum(g, 'imp') }; });
+    O.uniTot = all.length;
+    const why = r => r.caso === 'CSR' ? 'Carga sin recorrido' : r.caso === 'RSC' ? 'Recorrido sin carga' : r.caso !== 'N' ? 'Caso especial' : !idealOf(r) ? 'Sin ideal para su tipo' : r.km < minKm ? 'Bajo recorrido (menos de ' + F.n0(minKm) + ' km)' : 'Sin consumo registrado';
+    O.fuera = all.filter(r => !ev.has(r.movil)).map(r => ({ id: r.movil, reg: r.region, suc: r.suc, tipo: r.desc, km: r.km || 0, lts: r.lts || 0, rend: div(r.km, r.lts), why: why(r) })).sort((x, y) => y.km - x.km);
+  }
+  O.fueraW = Array.from(groupBy(O.fuera, x => x.why)).map(([n, g]) => ({ n, u: g.length, km: sum(g, 'km'), lts: sum(g, 'lts') })).sort((x, y) => y.u - x.u);
+  // ---- Ralentí del mes
+  const R = ralRows(a, p + '-01', monthEnd(p));
+  if (R.length) {
+    const PR = ralRows(a, pp + '-01', monthEnd(pp)); const rs = ralStats(R), prs = PR.length ? ralStats(PR) : null;
+    const precio = cs.precio || st.precio || 0;
+    const sinC = r => !r.chofer || /sin (chofer|asignar)/i.test(r.chofer);
+    const ag = g => { const l = sum(g, 'lts'), mn = sum(g, 'min'); return { ev: g.length, lts: l, h: mn / 60, imp: l * precio, veh: new Set(g.map(r => r.veh)).size, prom: div(mn, g.length) }; };
+    const byReg = Array.from(groupBy(R, r => regionOf(a, r.veh) || 'SIN REGIÓN')).map(([n, g]) => Object.assign({ n }, ag(g))).sort((x, y) => y.lts - x.lts);
+    const pReg = PR.length ? new Map(Array.from(groupBy(PR, r => regionOf(a, r.veh) || 'SIN REGIÓN')).map(([n, g]) => [n, sum(g, 'lts')])) : null;
+    byReg.forEach(x => { x.plts = pReg ? (pReg.get(x.n) || 0) : null; });
+    const byGeo = Array.from(groupBy(R, placeOf)).map(([n, g]) => Object.assign({ n }, ag(g))).sort((x, y) => y.lts - x.lts).slice(0, 12);
+    const bands = [['5 a 10 min', 0, 10], ['10 a 30 min', 10, 30], ['30 a 60 min', 30, 60], ['1 a 2 h', 60, 120], ['Más de 2 h', 120, 1e9]].map(([n, lo, hi]) => Object.assign({ n }, ag(R.filter(r => r.min >= lo && r.min < hi))));
+    const hrs = Array.from({ length: 24 }, (_, h) => ({ h, lts: sum(R.filter(r => +String(r.hora || '0').slice(0, 2) === h), 'lts') }));
+    const turnos = [['Madrugada (0–6 h)', 0, 6], ['Mañana (6–12 h)', 6, 12], ['Tarde (12–18 h)', 12, 18], ['Noche (18–24 h)', 18, 24]].map(([n, lo, hi]) => Object.assign({ n }, ag(R.filter(r => { const h = +String(r.hora || '0').slice(0, 2); return h >= lo && h < hi; }))));
+    const byDay = Array.from(groupBy(R, r => r.fecha)).map(([n, g]) => ({ n, lts: sum(g, 'lts') })).sort((x, y) => x.n < y.n ? -1 : 1);
+    const byVeh = Array.from(groupBy(R, r => r.veh)).map(([n, g]) => Object.assign({ n, reg: regionOf(a, n), dias: new Set(g.map(r => r.fecha)).size, largo: Math.max(...g.map(r => r.min)) }, ag(g))).sort((x, y) => y.lts - x.lts);
+    const byCh = Array.from(groupBy(R.filter(r => !sinC(r)), r => r.chofer)).map(([n, g]) => Object.assign({ n, uni: new Set(g.map(r => r.veh)).size }, ag(g))).sort((x, y) => y.lts - x.lts);
+    const nTop = Math.max(1, Math.round(byVeh.length * 0.1));
+    O.ral = { rs, prs, imp: rs.lts * precio, pimp: prs ? prs.lts * precio : null, precio, days: byDay.length, byReg, byGeo, inG: ag(R.filter(r => !/fuera/i.test(r.geo))), outG: ag(R.filter(r => /fuera/i.test(r.geo))), bands, hrs, turnos, byDay, byVeh, byCh, sinCh: ag(R.filter(sinC)), nTop, top10: div(sum(byVeh.slice(0, nTop), 'lts'), rs.lts), diario: byVeh.filter(v => v.dias >= Math.max(20, Math.round(byDay.length * 0.7))).length };
+  }
+  // ---- Choferes del mes
+  const CR = choferRows(a, p);
+  if (CR.length) {
+    const mk = setting('minKmChof'); const [rLo, rHi] = isL ? [1.2, 5] : [2, 20]; const v = CR.filter(r => r.km >= mk && r.lts > 0 && r.km / r.lts >= rLo && r.km / r.lts <= rHi);
+    O.chof = { st: chofStats(CR), n: CR.length, nv: v.length, best: v.slice().sort((x, y) => (y.km / y.lts) - (x.km / x.lts)).slice(0, 10), worst: v.slice().sort((x, y) => (x.km / x.lts) - (y.km / y.lts)).slice(0, 10), ral: CR.filter(r => r.hm >= 20).sort((x, y) => (y.pr || 0) - (x.pr || 0)).slice(0, 15), alto: CR.filter(r => (r.pr || 0) > 25).length };
+    const PCR = choferRows(a, pp); if (PCR.length) O.chof.pst = chofStats(PCR);
+  }
+  return O;
+}
+function rmUniHTML(cfg, X, acc) {
+  const isL = X.isL; if (!X.uni) return '';
+  const tot = { n: 'Total', u: sum(X.uni, 'u'), ev: sum(X.uni, 'ev'), km: sum(X.uni, 'km'), lts: sum(X.uni, 'lts'), imp: sum(X.uni, 'imp') }; tot.rend = div(tot.km, tot.lts);
+  const L = X.uni.concat([tot]);
+  return rmSec(acc, '🧾 Universo de unidades del mes', F.n0(X.uniTot) + (isL ? ' unidades en el semáforo de tractos (todas las hojas)' : ' unidades en los semáforos de diésel y gasolina'),
+    mTable([{ l: isL ? 'Hoja / grupo' : 'Grupo', f: g => '<b>' + esc(g.n) + '</b>' }, { l: 'Unidades', r: 1, f: g => F.n0(g.u) }, { l: 'Evaluadas vs ideal', r: 1, f: g => F.n0(g.ev) }, { l: 'Km', r: 1, nw: 1, f: g => F.n0(g.km) }, { l: 'Litros', r: 1, nw: 1, f: g => F.n0(g.lts) }, { l: 'km/L', r: 1, f: g => F.n2(g.rend) }, { l: 'Gasto', r: 1, nw: 1, f: g => F.money(g.imp) }], L),
+    'Se consideran <b>todas</b> las unidades del archivo: ' + X.uni.map(g => '<b>' + F.n0(g.u) + '</b> ' + RM_GN[g.n]).join(', ') + '. De ellas, <b>' + F.n0(X.U.length) + '</b> se evalúan contra su ideal' + (isL ? ' (tractos con ' + F.n0(setting('minKmLog')) + ' km o más y mezcla Full/Sencillo)' : ' (sin casos especiales y con ' + F.n0(setting('minKmOps')) + ' km o más)') + '; las otras <b>' + F.n0(X.uniTot - X.U.length) + '</b> se detallan en “Unidades fuera de evaluación”' + (isL ? ' y “Torton y Kalmar”' : '') + '.');
+}
+function rmFueraHTML(cfg, X) {
+  if (!X.fuera || !X.fuera.length) return '';
+  const isL = X.isL;
+  return rmSec(MC.amb, 'Unidades fuera de evaluación', F.n0(X.fuera.length) + ' unidades que no entran al cumplimiento contra el ideal',
+    mTable([{ l: 'Motivo', f: g => '<b>' + esc(g.n) + '</b>' }, { l: 'Unidades', r: 1, f: g => F.n0(g.u) }, { l: 'Km', r: 1, f: g => F.n0(g.km) }, { l: 'Litros', r: 1, f: g => F.n0(g.lts) }], X.fueraW) + '<div style="height:10px"></div>' +
+    mTable([{ l: isL ? 'Económico' : 'Móvil', nw: 1, f: u => '<b>' + esc(u.id) + '</b>' }, { l: 'Región', f: u => esc(u.reg || '') }, { l: isL ? 'Marca' : 'Tipo', f: u => esc(u.tipo || '') }, { l: 'Km', r: 1, f: u => F.n0(u.km) }, { l: 'Litros', r: 1, f: u => F.n0(u.lts) }, { l: 'km/L', r: 1, f: u => F.n2(u.rend) }, { l: 'Motivo', f: u => esc(u.why) }], X.fuera.slice(0, Math.max(cfg.top, 15))),
+    'Estas unidades sí cuentan en kilómetros, litros y gasto del mes; solo no se califican contra el ideal. ' + (X.fuera.length > Math.max(cfg.top, 15) ? 'La lista completa va en el Excel adjunto.' : ''));
+}
+function rmWiaHTML(cfg, X, acc) {
+  if (!X.wia || !X.wia.length) return '';
+  const w = X.wiaAgg;
+  return rmSec(acc, '📡 Tractos que no reportan Wialon', F.n0(X.wia.length) + ' tractos · ' + F.n0(w.km) + ' km · ' + F.kml(w.rend) + ' contra ' + F.kml(w.ideal) + ' de ideal · cumplimiento ' + F.pct(w.cump),
+    mTable([{ l: 'Económico', nw: 1, f: u => '<b>' + esc(u.id) + '</b>' }, { l: 'Región', f: u => esc(u.reg) }, { l: 'Marca · modalidad', f: u => esc(u.tipo) }, { l: 'Km', r: 1, f: u => F.n0(u.km) }, { l: 'Real', r: 1, f: u => F.n2(u.rend) }, { l: 'Ideal', r: 1, f: u => F.n2(u.ideal) }, { l: 'Cumpl.', r: 1, f: u => rmPill(u.cump) }], X.wia.slice(0, Math.max(cfg.top, 15))),
+    'Estos tractos están en la hoja “No reporta Wialon” del semáforo: su rendimiento se toma de Samsara y sí entran al cumplimiento general. Sin Wialon no hay rutas ni % Full/Sencillo confiables, por lo que su ideal puede venir del promedio de meses anteriores. Hay que <b>reactivar el reporte de Wialon</b> en estas unidades.');
+}
+function rmTkHTML(cfg, X, acc) {
+  if (!X.tk || !X.tk.length) return '';
+  const km = sum(X.tk, 'km'), l = sum(X.tk, 'lts');
+  return rmSec(acc, '🚚 Torton, rabón y Kalmar', F.n0(X.tk.length) + ' unidades · ' + F.n0(km) + ' km · ' + F.n0(l) + ' L · ' + F.kml(div(km, l)) + ' en promedio',
+    mTable([{ l: 'Marca / tipo', f: g => '<b>' + esc(g.n) + '</b>' }, { l: 'Unid.', r: 1, f: g => F.n0(g.u) }, { l: 'Km', r: 1, f: g => F.n0(g.km) }, { l: 'Litros', r: 1, f: g => F.n0(g.lts) }, { l: 'km/L', r: 1, f: g => F.n2(g.rend) }, { l: 'Gasto', r: 1, f: g => F.money(g.imp) }], X.tkAgg) + '<div style="height:10px"></div>' +
+    mTable([{ l: 'Económico', nw: 1, f: u => '<b>' + esc(u.id) + '</b>' }, { l: 'Tipo', f: u => esc(u.marca) }, { l: 'Región', f: u => esc(u.reg) }, { l: 'Km', r: 1, f: u => F.n0(u.km) }, { l: 'Litros', r: 1, f: u => F.n0(u.lts) }, { l: 'km/L', r: 1, f: u => F.n2(u.rend) }], X.tk),
+    'No se comparan contra el ideal de tracto (2.5 / 3.0 km/L) porque son otro tipo de equipo. Están ordenadas de menor a mayor rendimiento: las primeras son las que hay que revisar.');
+}
+function rmSamsHTML(cfg, X) {
+  if (!X.samsL || !X.samsL.length) return '';
+  return rmSec(MC.amb, 'Samsara contra cálculo manual', F.n0(X.samsL.length) + ' tractos con más de 10% de diferencia',
+    mTable([{ l: 'Económico', nw: 1, f: u => '<b>' + esc(u.id) + '</b>' }, { l: 'Región', f: u => esc(u.reg) }, { l: 'Marca', f: u => esc(u.tipo) }, { l: 'Km', r: 1, f: u => F.n0(u.km) }, { l: 'Samsara', r: 1, f: u => F.n2(u.rS) }, { l: 'Manual', r: 1, f: u => F.n2(u.rM) }, { l: 'Diferencia', r: 1, f: u => '<b style="color:' + (Math.abs(u.d) > 0.2 ? MC.red : MC.amb) + '">' + (u.d > 0 ? '+' : '') + F.pct(u.d) + '</b>' }], X.samsL.slice(0, Math.max(cfg.top, 15))),
+    'El rendimiento oficial es el de Samsara. Una diferencia grande contra el cálculo manual (cargas e inventario) suele indicar cargas registradas a otra unidad, odómetro o telemetría con falla, o inventario inicial/final mal capturado.');
+}
+function rmZonaHTML(X, acc) {
+  if (!X.zm || !X.zm.length) return '';
+  return rmSec(acc, '📍 Zona y modalidad: dónde está la brecha', 'Combinaciones de región y modalidad con 3 o más tractos, de la más baja a la más alta',
+    mTable([{ l: 'Región · modalidad', f: g => '<b>' + esc(g.n) + '</b>' }, { l: 'Unid.', r: 1, f: g => F.n0(g.u) }, { l: 'Km', r: 1, f: g => F.n0(g.km) }, { l: 'Real', r: 1, f: g => F.n2(g.rend) }, { l: 'Ideal', r: 1, f: g => F.n2(g.ideal) }, { l: 'Cumplimiento', r: 1, f: g => rmPill(g.cump) }, { l: 'Litros de más', r: 1, f: g => F.n0(g.lExc) }], X.zm.slice(0, 15)),
+    '<b>' + esc(X.zm[0].n) + '</b> es la combinación más baja (' + F.pct(X.zm[0].cump) + ', ' + F.n0(X.zm[0].lExc) + ' litros arriba del ideal).');
+}
+function rmRalHTML(cfg, X) {
+  const R = X.ral; if (!R) return '';
+  const isL = X.isL, T = Math.max(cfg.top, 10), rs = R.rs, prs = R.prs, col = MC.red;
+  const dl = (x, y) => mDelta(y ? x / y - 1 : null);
+  const kp = [['Horas en ralentí', F.n0(rs.h) + ' h', prs ? dl(rs.h, prs.h) + ' <span style="color:' + MC.mut + '">vs ' + F.n0(prs.h) + ' h</span>' : ''], ['Litros quemados', F.n0(rs.lts) + ' L', prs ? dl(rs.lts, prs.lts) : ''], ['Costo estimado', F.money(R.imp), '<span style="color:' + MC.mut + '">a ' + F.money2(R.precio) + '/L</span>'],
+    ['Eventos', F.n0(rs.ev), '<span style="color:' + MC.mut + '">' + F.n1(div(rs.ev, R.days)) + ' por día</span>'], ['Unidades con ralentí', F.n0(rs.veh), '<span style="color:' + MC.mut + '">' + F.n1(rs.prom) + ' min por evento</span>'], ['Fuera de geocerca', F.pct0(div(R.outG.lts, rs.lts)), '<span style="color:' + MC.mut + '">de los litros</span>']];
+  const kpH = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">' + [0, 3].map(i => '<tr>' + kp.slice(i, i + 3).map(k => mKp(k)).join('<td width="10"></td>') + '</tr>' + (i < 3 ? '<tr><td colspan="5" height="10"></td></tr>' : '')).join('') + '</table>';
+  const mxR = Math.max(...R.byReg.map(x => x.lts), 1), mxB = Math.max(...R.bands.map(x => x.lts), 1), mxT = Math.max(...R.turnos.map(x => x.lts), 1);
+  const reg = mTable([{ l: 'Región', f: x => '<b>' + esc(x.n) + '</b>' }, { l: 'Litros', w: '26%', f: x => mBar(x.lts, mxR, col) }, { l: 'L', r: 1, nw: 1, f: x => F.n0(x.lts) }, { l: 'vs mes ant.', r: 1, f: x => x.plts ? mDelta(x.lts / x.plts - 1) : '—' }, { l: 'Horas', r: 1, f: x => F.n0(x.h) }, { l: 'Costo', r: 1, nw: 1, f: x => F.money(x.imp) }, { l: 'Unid.', r: 1, f: x => F.n0(x.veh) }, { l: 'L por unidad', r: 1, f: x => F.n1(div(x.lts, x.veh)) }], R.byReg);
+  const wReg = R.byReg.slice().filter(x => x.veh >= 5).sort((x, y) => div(y.lts, y.veh) - div(x.lts, x.veh))[0];
+  const geo = mTable([{ l: '#', r: 1, f: (x, i) => i + 1 }, { l: 'Lugar / geocerca', f: x => '<b>' + esc(x.n) + '</b>' }, { l: 'Eventos', r: 1, f: x => F.n0(x.ev) }, { l: 'Horas', r: 1, f: x => F.n0(x.h) }, { l: 'Litros', r: 1, f: x => F.n0(x.lts) }, { l: '%', r: 1, f: x => F.pct0(div(x.lts, rs.lts)) }, { l: 'Unid.', r: 1, f: x => F.n0(x.veh) }], R.byGeo);
+  const band = mTable([{ l: 'Duración del evento', f: x => '<b>' + x.n + '</b>' }, { l: 'Litros', w: '30%', f: x => mBar(x.lts, mxB, col) }, { l: 'Eventos', r: 1, f: x => F.n0(x.ev) }, { l: '% eventos', r: 1, f: x => F.pct0(div(x.ev, rs.ev)) }, { l: 'Litros', r: 1, f: x => F.n0(x.lts) }, { l: '% litros', r: 1, f: x => F.pct0(div(x.lts, rs.lts)) }], R.bands);
+  const largos = R.bands.slice(2); const pLargo = div(sum(largos, 'lts'), rs.lts), eLargo = div(sum(largos, 'ev'), rs.ev);
+  const turn = mTable([{ l: 'Horario', f: x => '<b>' + x.n + '</b>' }, { l: 'Litros', w: '34%', f: x => mBar(x.lts, mxT, col) }, { l: 'Litros', r: 1, f: x => F.n0(x.lts) }, { l: '%', r: 1, f: x => F.pct0(div(x.lts, rs.lts)) }, { l: 'Eventos', r: 1, f: x => F.n0(x.ev) }], R.turnos);
+  const hPk = R.hrs.slice().sort((x, y) => y.lts - x.lts).slice(0, 3).map(x => x.h + ':00').join(', ');
+  const veh = mTable([{ l: '#', r: 1, f: (x, i) => i + 1 }, { l: isL ? 'Económico' : 'Móvil', nw: 1, f: x => '<b>' + esc(x.n) + '</b>' }, { l: 'Región', f: x => esc(x.reg || '') }, { l: 'Eventos', r: 1, f: x => F.n0(x.ev) }, { l: 'Días', r: 1, f: x => F.n0(x.dias) }, { l: 'Horas', r: 1, f: x => F.n1(x.h) }, { l: 'Evento más largo', r: 1, f: x => hmm(x.largo) }, { l: 'Litros', r: 1, f: x => F.n0(x.lts) }, { l: 'Costo', r: 1, nw: 1, f: x => F.money(x.imp) }], R.byVeh.slice(0, T));
+  const ch = R.byCh.length ? mTable([{ l: '#', r: 1, f: (x, i) => i + 1 }, { l: 'Chofer', f: x => '<b>' + esc(x.n) + '</b>' }, { l: 'Unid.', r: 1, f: x => F.n0(x.uni) }, { l: 'Eventos', r: 1, f: x => F.n0(x.ev) }, { l: 'Horas', r: 1, f: x => F.n1(x.h) }, { l: 'Litros', r: 1, f: x => F.n0(x.lts) }, { l: 'Costo', r: 1, nw: 1, f: x => F.money(x.imp) }], R.byCh.slice(0, 10)) : '';
+  const day = mVbars(R.byDay.map(x => ({ v: x.lts, l: String(+x.n.slice(8, 10)), c: col })), col, v => F.n0(v), 90);
+  let h = rmSec(col, '⏱️ Ralentí del mes', 'Motor encendido sin avanzar (eventos de 5 minutos o más) · ' + perLabel(X.p) + (prs ? ' · comparado contra ' + perLabel(X.pp) : ''), kpH,
+    'La flota acumuló <b>' + F.n0(rs.h) + ' horas</b> de motor encendido sin avanzar, con <b>' + F.n0(rs.lts) + ' litros</b> quemados (≈ <b>' + F.money(R.imp) + '</b>)' + (prs ? ', ' + (rs.lts >= prs.lts ? 'un aumento' : 'una baja') + ' de ' + F.pct(Math.abs(rs.lts / prs.lts - 1)) + ' en litros contra ' + perLabel(X.pp) : '') + '. Las <b>' + F.n0(R.nTop) + ' unidades</b> con más ralentí (el 10% de las que tuvieron eventos) concentran el <b>' + F.pct0(R.top10) + '</b> de los litros, y <b>' + F.n0(R.diario) + '</b> unidades tuvieron ralentí casi todos los días.');
+  h += rmSec(col, 'Ralentí por región', 'Litros, horas, costo y litros por unidad', reg, wReg ? '<b>' + esc(R.byReg[0].n) + '</b> concentra más litros (' + F.pct0(div(R.byReg[0].lts, rs.lts)) + ' del total); <b>' + esc(wReg.n) + '</b> tiene más litros por unidad (' + F.n1(div(wReg.lts, wReg.veh)) + ' L).' : null);
+  h += rmSec(col, 'Dónde ocurre', 'Top 12 lugares y geocercas por litros · ' + F.pct0(div(R.inG.lts, rs.lts)) + ' dentro de geocerca y ' + F.pct0(div(R.outG.lts, rs.lts)) + ' fuera', geo, 'Dentro de geocerca (cedis, sucursales, patios) el ralentí es espera en andén o en patio: se corrige con el responsable del sitio. Fuera de geocerca es en ruta, carretera o paraderos: se corrige con el chofer.');
+  h += rmSec(col, 'Cuánto dura', 'Distribución por duración del evento', band, 'Los eventos de 30 minutos o más son el <b>' + F.pct0(eLargo) + '</b> de los eventos pero el <b>' + F.pct0(pLargo) + '</b> de los litros: son las esperas largas que más cuestan.');
+  h += rmSec(col, 'A qué hora', 'Litros por horario · las horas con más ralentí: ' + hPk, turn);
+  h += rmSec(col, 'Día por día', 'Litros de ralentí por día del mes', day);
+  h += rmSec(col, '🚨 Unidades con más ralentí', 'Top ' + Math.min(T, R.byVeh.length) + ' de ' + F.n0(R.byVeh.length) + ' unidades', veh);
+  if (ch) h += rmSec(col, 'Choferes con más ralentí', 'Top 10 por litros (eventos con chofer asignado)', ch, R.sinCh.ev ? F.pct0(div(R.sinCh.ev, rs.ev)) + ' de los eventos (' + F.n0(R.sinCh.lts) + ' L) no tiene chofer asignado en Samsara: hay que asignar el chofer para poder dar seguimiento.' : null);
+  return h;
+}
+function rmChofHTML(cfg, X, acc) {
+  const C = X.chof; if (!C) return '';
+  const st = C.st, ps = C.pst, isL = X.isL;
+  const cols = [{ l: '#', r: 1, f: (x, i) => i + 1 }, { l: 'Chofer', f: x => '<b>' + esc(x.chofer) + '</b>' + (x.num ? '<div style="color:' + MC.mut + ';font-size:11px">No. ' + esc(x.num) + '</div>' : '') }, { l: 'Km', r: 1, f: x => F.n0(x.km) }, { l: 'Litros', r: 1, f: x => F.n0(x.lts) }, { l: 'km/L', r: 1, f: x => F.n2(div(x.km, x.lts)) }, { l: 'Horas motor', r: 1, f: x => F.n0(x.hm) }, { l: '% ralentí', r: 1, f: x => '<b style="color:' + ((x.pr || 0) > 25 ? MC.red : MC.ink) + '">' + F.n1(x.pr) + '%</b>' }];
+  let h = rmSec(acc, '👤 Choferes del mes', F.n0(C.n) + ' choferes · ' + F.kml(st.rend) + ' · ' + F.pct(st.pr) + ' del tiempo de motor en ralentí' + (ps ? ' (' + perLabel(X.pp) + ': ' + F.pct(ps.pr) + ')' : ''),
+    mTable(cols, C.best), '<b>Mejores ' + C.best.length + ' por rendimiento</b> (con ' + F.n0(setting('minKmChof')) + ' km o más; se excluyen rendimientos fuera de rango, que suelen ser errores de asignación de chofer). ' + F.n0(C.alto) + ' choferes tienen más de 25% del motor en ralentí.');
+  h += rmSec(MC.red, 'Choferes con menor rendimiento', 'Con ' + F.n0(setting('minKmChof')) + ' km o más', mTable(cols, C.worst));
+  h += rmSec(MC.red, 'Choferes con más % de ralentí', 'Con 20 horas de motor o más', mTable(cols, C.ral), 'Un chofer con más de 25% del motor en ralentí pasa más de 1 de cada 4 horas con el motor encendido sin avanzar: requiere plática y seguimiento de su supervisor.');
+  return h;
 }
 const rmCol = c => c === null || c === undefined || !isFinite(c) ? MC.mut : c >= 1 ? MC.grn : c >= 0.95 ? '#5a9e3a' : c >= 0.9 ? MC.amb : MC.red;
 function rmPill(c) { return c === null || c === undefined || !isFinite(c) ? '<span style="color:' + MC.mut + '">—</span>' : '<span style="background:' + rmCol(c) + ';color:#fff;border-radius:10px;padding:2px 8px;font-weight:bold;white-space:nowrap">' + F.pct(c) + '</span>'; }
@@ -6574,8 +6723,9 @@ function rmHTML(cfg, X, logo) {
   const vcol = rmCol(st.cump);
   const dl = (x, y, inv) => mDelta(x !== null && y ? x / y - 1 : null, inv);
   const cs = X.cs, pcs = X.pcs;
-  const kmR = sum(X.rsc, 'km'), ltC = sum(X.csr, 'lts'), kmT = st.km + kmR;
-  const kmNote = X.rsc.length ? '<div style="color:' + MC.mut + ';font-size:11px;margin-top:3px">incluye ' + F.n0(kmR) + ' km de ' + X.rsc.length + ' unidades con recorrido sin carga</div>' : '';
+  const kmTK = isL && X.tk ? sum(X.tk, 'km') : 0;
+  const kmR = sum(X.rsc, 'km'), ltC = sum(X.csr, 'lts'), kmT = st.km + kmR + kmTK;
+  const kmNote = kmTK ? '<div style="color:' + MC.mut + ';font-size:11px;margin-top:3px">incluye ' + F.n0(kmTK) + ' km de ' + X.tk.length + ' torton/kalmar</div>' : X.rsc.length ? '<div style="color:' + MC.mut + ';font-size:11px;margin-top:3px">incluye ' + F.n0(kmR) + ' km de ' + X.rsc.length + ' unidades con recorrido sin carga</div>' : '';
   const ltNote = X.csr.length ? '<div style="color:' + MC.mut + ';font-size:11px;margin-top:3px">incluye ' + F.n0(ltC) + ' L de ' + X.csr.length + ' unidades con carga sin recorrido</div>' : '';
   const kp = [
     ['Rendimiento real', F.kml(st.rend), pst ? dl(st.rend, pst.rend, true) + ' <span style="color:' + MC.mut + '">vs ' + F.n2(pst.rend) + '</span>' : ''],
@@ -6585,10 +6735,11 @@ function rmHTML(cfg, X, logo) {
     ['Litros cargados', F.n0(cs.lts || (st.lts + ltC)), (pcs ? dl(cs.lts, pcs.lts) : '') + ltNote],
     ['Precio promedio', F.money2(cs.precio || st.precio) + '/L', pcs ? dl(cs.precio, pcs.precio) : ''],
     ['Kilómetros recorridos', F.n0(kmT), (pst ? dl(kmT, pst.km + (X.prsc || 0), true) : '') + kmNote],
-    [isL ? 'Tractos evaluados' : 'Unidades evaluadas', F.n0(X.U.length), '<span style="color:' + MC.mut + '">' + F.pct0(div(X.stc.good, X.U.length)) + ' en su ideal</span>'],
+    [isL ? 'Unidades del semáforo' : 'Unidades del semáforo', F.n0(X.uniTot || X.U.length), '<span style="color:' + MC.mut + '">' + F.n0(X.U.length) + ' evaluadas vs ideal · ' + F.pct0(div(X.stc.good, X.U.length)) + ' en su ideal</span>'],
     ['Exceso sobre el ideal', F.n0(X.excL) + ' L', '<span style="color:' + MC.red + ';font-weight:bold">' + F.money(X.excM) + '</span> <span style="color:' + MC.mut + '">en unidades críticas</span>']
   ];
-  const kpH = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">' + [0, 3, 6].map(i => '<tr>' + kp.slice(i, i + 3).map(k => mKp(k)).join('<td width="10"></td>') + '</tr>' + (i < 6 ? '<tr><td colspan="5" height="10"></td></tr>' : '')).join('') + '</table>';
+  if (X.ral && rmB(cfg, 'ral')) { const R = X.ral; kp.push(['Horas en ralentí', F.n0(R.rs.h) + ' h', R.prs ? mDelta(R.rs.h / R.prs.h - 1) : ''], ['Litros en ralentí', F.n0(R.rs.lts) + ' L', R.prs ? mDelta(R.rs.lts / R.prs.lts - 1) : ''], ['Costo del ralentí', F.money(R.imp), '<span style="color:' + MC.mut + '">' + F.pct(div(R.rs.lts, cs.lts || st.lts)) + ' de los litros del mes</span>']); }
+  const kpH = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">' + kp.map((_, i) => i).filter(i => i % 3 === 0).map(i => '<tr>' + kp.slice(i, i + 3).map(k => mKp(k)).join('<td width="10"></td>') + '</tr>' + (i + 3 < kp.length ? '<tr><td colspan="5" height="10"></td></tr>' : '')).join('') + '</table>';
   const rv = X.byR.filter(r => r.cump && r.u >= 5); const rb = rv[0], rw = rv[rv.length - 1];
   const rUp = rv.filter(r => r.pc !== null).sort((x, y) => (y.cump - y.pc) - (x.cump - x.pc));
   // Acciones
@@ -6598,47 +6749,57 @@ function rmHTML(cfg, X, logo) {
   if (X.crit.length) acts.push('<b>Revisar las ' + Math.min(T, X.crit.length) + ' unidades de la tabla "Unidades críticas"</b>: estilo de manejo, ralentí, presión de llantas, fugas, calibración de inyectores y que las cargas correspondan a la unidad.');
   if (X.ahorro > 1000) acts.push('<b>Priorizar autoconsumo:</b> en ' + (isL ? 'gasolineras externas' : 'EDENRED') + ' pagamos ' + F.money2(X.pE) + '/L contra ' + F.money2(X.pA) + '/L en autoconsumo. Cargar donde conviene representa hasta <b>' + F.money(X.ahorro) + '</b> al mes.');
   if (!isL && (X.csr.length || X.rsc.length)) acts.push('<b>Aclarar los casos especiales:</b> ' + X.csr.length + ' unidades cargaron combustible sin registrar recorrido (' + F.n0(sum(X.csr, 'lts')) + ' L) y ' + X.rsc.length + ' recorrieron sin carga registrada. Validar GPS, tarjeta y asignación.');
-  if (isL && X.sams.length) acts.push('<b>' + X.sams.length + ' tractos</b> tienen más de 10% de diferencia entre el rendimiento Samsara y el manual: revisar cargas, odómetro y telemetría.');
-  if (X.an && X.an.n) acts.push('El Centinela detectó <b>' + F.n0(X.an.n) + ' anomalías de severidad alta</b>' + (X.an.m ? ' con ' + F.money(X.an.m) + ' en riesgo' : '') + ': revisarlas en el portal (Anomalías) y justificar.');
+  if (X.ral && rmB(cfg, 'ral') && X.ral.byVeh.length) acts.push('<b>Bajar el ralentí:</b> se quemaron <b>' + F.n0(X.ral.rs.lts) + ' litros (' + F.money(X.ral.imp) + ')</b> con el motor encendido sin avanzar. Atender primero las unidades y lugares de las tablas de ralentí; las ' + F.n0(X.ral.nTop) + ' unidades con más ralentí concentran el ' + F.pct0(X.ral.top10) + ' de los litros.');
+  if (isL && X.wia && X.wia.length && rmB(cfg, 'wia')) acts.push('<b>' + F.n0(X.wia.length) + ' tractos no reportan Wialon:</b> reactivar el reporte para tener rutas y % Full/Sencillo confiables.');
+  if (isL && X.samsL && X.samsL.length && rmB(cfg, 'sams')) acts.push('<b>' + X.samsL.length + ' tractos</b> tienen más de 10% de diferencia entre el rendimiento Samsara y el manual: revisar cargas, odómetro y telemetría.');
+  if (X.an && X.an.n && rmB(cfg, 'anom')) acts.push('El Centinela detectó <b>' + F.n0(X.an.n) + ' anomalías de severidad alta</b>' + (X.an.m ? ' con ' + F.money(X.an.m) + ' en riesgo' : '') + ': revisarlas en el portal (Anomalías) y justificar.');
   if (X.best.length) acts.push('<b>Reconocer a los equipos de las unidades destacadas</b> y replicar sus prácticas en las sucursales con bajo desempeño.');
   acts.push('Responder este correo con el <b>plan de acción y responsables a más tardar el ' + (cfg.lim ? dLabel(cfg.lim) : '—') + '</b>.');
   let body = '';
   body += rmSec(acc, 'Resumen ejecutivo', mes + (X.hasP ? ' · comparado contra ' + mesA : ''), '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="background:' + vcol + ';color:#ffffff;padding:14px 18px;border-radius:10px;font-family:Arial,sans-serif;font-size:16px;font-weight:bold">' + verdict + '</td></tr></table><div style="height:12px"></div>' + kpH,
-    'La flota ' + (isL ? 'de tractos' : 'operativa') + ' recorrió <b>' + F.n0(kmT) + ' km</b>' + (X.rsc.length ? ' (' + F.n0(kmR) + ' km de ' + X.rsc.length + ' unidades con recorrido sin carga, que no entran al cálculo de rendimiento)' : '') + '. Con carga y recorrido registró <b>' + F.kml(st.rend) + '</b> contra un ideal de ' + F.kml(st.ideal) + '. ' + (X.csr.length ? 'Además, ' + X.csr.length + ' unidades cargaron ' + F.n0(ltC) + ' L sin registrar recorrido. ' : '') + F.n0(X.stc.good) + ' unidades alcanzan su ideal, ' + F.n0(X.stc.ok) + ' están en aceptable (95–100%), ' + F.n0(X.stc.warn) + ' en vigilancia (90–95%) y <b>' + F.n0(X.stc.bad) + ' en crítico (&lt;90%)</b>.' + (pcs ? ' El gasto en combustible ' + (cs.imp >= pcs.imp ? 'subió' : 'bajó') + ' ' + F.money(Math.abs(cs.imp - pcs.imp)) + ' contra ' + mesA + (cs.precio && pcs.precio ? ', con un precio promedio ' + (cs.precio >= pcs.precio ? 'mayor' : 'menor') + ' en ' + F.money2(Math.abs(cs.precio - pcs.precio)) + ' por litro' : '') + '.' : ''));
-  body += rmSec(acc, '✅ Acciones requeridas', 'Lo que necesitamos de cada región y sucursal', '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">' + acts.map((t, i) => '<tr><td valign="top" width="30" style="padding:6px 0"><div style="width:24px;height:24px;line-height:24px;border-radius:12px;background:' + acc + ';color:#fff;text-align:center;font-weight:bold;font-size:12px;font-family:Arial,sans-serif">' + (i + 1) + '</div></td><td style="padding:6px 0 6px 8px;font-size:13.5px;line-height:1.5;color:' + MC.ink + ';font-family:Arial,sans-serif">' + t + '</td></tr>').join('') + '</table>');
-  if (X.trend.length >= 2) {
+    'Este mes hay <b>' + F.n0(X.uniTot || X.U.length) + ' unidades</b> en el semáforo' + (X.uni ? ' (' + X.uni.map(g => F.n0(g.u) + ' ' + RM_GN[g.n]).join(', ') + ')' : '') + '. La flota ' + (isL ? '' : 'operativa ') + 'recorrió <b>' + F.n0(kmT) + ' km</b>' + (X.rsc.length ? ' (' + F.n0(kmR) + ' km de ' + X.rsc.length + ' unidades con recorrido sin carga, que no entran al cálculo de rendimiento)' : '') + '. Con carga y recorrido registró <b>' + F.kml(st.rend) + '</b> contra un ideal de ' + F.kml(st.ideal) + '. ' + (X.csr.length ? 'Además, ' + X.csr.length + ' unidades cargaron ' + F.n0(ltC) + ' L sin registrar recorrido. ' : '') + F.n0(X.stc.good) + ' unidades alcanzan su ideal, ' + F.n0(X.stc.ok) + ' están en aceptable (95–100%), ' + F.n0(X.stc.warn) + ' en vigilancia (90–95%) y <b>' + F.n0(X.stc.bad) + ' en crítico (&lt;90%)</b>.' + (pcs ? ' El gasto en combustible ' + (cs.imp >= pcs.imp ? 'subió' : 'bajó') + ' ' + F.money(Math.abs(cs.imp - pcs.imp)) + ' contra ' + mesA + (cs.precio && pcs.precio ? ', con un precio promedio ' + (cs.precio >= pcs.precio ? 'mayor' : 'menor') + ' en ' + F.money2(Math.abs(cs.precio - pcs.precio)) + ' por litro' : '') + '.' : ''));
+  if (rmB(cfg, 'acc')) body += rmSec(acc, '✅ Acciones requeridas', 'Lo que necesitamos de cada región y sucursal', '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">' + acts.map((t, i) => '<tr><td valign="top" width="30" style="padding:6px 0"><div style="width:24px;height:24px;line-height:24px;border-radius:12px;background:' + acc + ';color:#fff;text-align:center;font-weight:bold;font-size:12px;font-family:Arial,sans-serif">' + (i + 1) + '</div></td><td style="padding:6px 0 6px 8px;font-size:13.5px;line-height:1.5;color:' + MC.ink + ';font-family:Arial,sans-serif">' + t + '</td></tr>').join('') + '</table>');
+  if (rmB(cfg, 'uni')) body += rmUniHTML(cfg, X, acc);
+  if (X.trend.length >= 2 && rmB(cfg, 'tend')) {
     const tr = X.trend; const best = tr.slice().sort((x, y) => (y.cump || 0) - (x.cump || 0))[0];
     body += rmSec(acc, '📈 Tendencia de los últimos ' + tr.length + ' meses', 'Cumplimiento contra el ideal, gasto y rendimiento de ' + SEG_N[a].map(k => SEG_L[k]).join(' y ') + ' por mes',
       '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td width="50%" valign="top" style="padding-right:8px"><div style="font-family:Arial,sans-serif;font-size:12px;font-weight:bold;color:' + MC.mut + ';margin-bottom:4px">Cumplimiento</div>' + mVbars(tr.map(x => ({ v: (x.cump || 0) * 100, l: perShort(x.p), c: rmCol(x.cump) })), acc, v => F.n1(v) + '%', 110) + '</td><td width="50%" valign="top" style="padding-left:8px"><div style="font-family:Arial,sans-serif;font-size:12px;font-weight:bold;color:' + MC.mut + ';margin-bottom:4px">Gasto en combustible</div>' + mVbars(tr.map(x => ({ v: x.imp || 0, l: perShort(x.p), c: x.p === X.p ? acc : '#9db4d6' })), acc, v => '$' + short(v), 110) + '</td></tr></table>' +
       '<div style="height:10px"></div>' + mTable([{ l: 'Mes', f: x => '<b>' + perLabel(x.p) + '</b>' }, { l: 'Real', r: 1, f: x => F.n2(x.rend) }, { l: 'Ideal', r: 1, f: x => F.n2(x.ideal) }, { l: 'Cumplimiento', r: 1, f: x => rmPill(x.cump) }].concat(SEG_N[a].map(k => ({ l: SEG_L[k], r: 1, f: x => x.sg && x.sg[k] ? F.n2(x.sg[k].rend) + ' <span style="color:' + rmCol(x.sg[k].cump) + ';font-size:11px">' + F.pct0(x.sg[k].cump) + '</span>' : '—' }))).concat([{ l: 'Litros', r: 1, f: x => F.n0(x.lts) }, { l: 'Gasto', r: 1, f: x => F.money(x.imp) }]), tr),
       'El mejor mes del periodo fue <b>' + perLabel(best.p) + '</b> (' + F.pct(best.cump) + ').' + (best.p !== X.p && best.cump && st.cump ? ' Regresar a ese nivel equivale a ahorrar cerca de <b>' + F.n0(st.lts * (1 - st.cump / best.cump)) + ' litros</b> al mes.' : ' Este mes es el mejor del periodo: ¡hay que sostenerlo!'));
   }
-  if (rv.length) { const mx = Math.max(...rv.map(r => r.cump)); body += rmSec(acc, '🗺️ Cumplimiento por región', 'Ordenado de mejor a peor', rmGroupTable(X.byR, 'Región', acc, X.hasP),
+  if (rv.length && rmB(cfg, 'reg')) { const mx = Math.max(...rv.map(r => r.cump)); body += rmSec(acc, '🗺️ Cumplimiento por región', 'Ordenado de mejor a peor', rmGroupTable(X.byR, 'Región', acc, X.hasP),
     (rb ? '<b>' + esc(rb.n) + '</b> lidera con ' + F.pct(rb.cump) + ' (' + F.kml(rb.rend) + ' contra ' + F.kml(rb.ideal) + ' de ideal)' : '') + (rw && rw !== rb ? '; <b>' + esc(rw.n) + '</b> es la más baja con ' + F.pct(rw.cump) + ' y un ' + F.pct0(rw.pBajo || 0) + ' de sus unidades bajo 90%.' : '.') + (rUp.length > 1 ? ' La que más mejoró contra ' + mesA + ' fue <b>' + esc(rUp[0].n) + '</b> (' + F.n1((rUp[0].cump - rUp[0].pc) * 100) + ' pts)' + ((rUp[rUp.length - 1].cump - rUp[rUp.length - 1].pc) < 0 ? ' y la que más cayó, <b>' + esc(rUp[rUp.length - 1].n) + '</b> (' + F.n1((rUp[rUp.length - 1].cump - rUp[rUp.length - 1].pc) * 100) + ' pts).' : '.') : '')); void mx; }
-  X.groups.forEach(g => { if (!g.list.length) return; const v = g.list.filter(x => x.cump && x.u >= 3); const b = v[0], w = v[v.length - 1];
+  if (isL && rmB(cfg, 'reg')) body += rmZonaHTML(X, acc);
+  X.groups.forEach(g => { if (!g.list.length || !rmB(cfg, g.k)) return; const v = g.list.filter(x => x.cump && x.u >= 3); const b = v[0], w = v[v.length - 1];
     body += rmSec(acc, g.t, '', rmGroupTable(g.list, g.lab, acc, X.hasP), v.length > 1 ? 'Mejor: <b>' + esc(b.n) + '</b> (' + F.pct(b.cump) + ', ' + F.kml(b.rend) + '). Más baja: <b>' + esc(w.n) + '</b> (' + F.pct(w.cump) + ', ' + F.kml(w.rend) + ' contra ' + F.kml(w.ideal) + ' de ideal).' : null); });
-  if (X.sucs) {
+  if (X.sucs && rmB(cfg, 'suc')) {
     const sc = [{ l: 'Sucursal', f: s => '<b>' + esc(s.n) + '</b>' }, { l: 'Unid.', r: 1, f: s => F.n0(s.u) }, { l: 'Real', r: 1, f: s => F.n2(s.rend) }, { l: 'Cumplimiento', r: 1, f: s => rmPill(s.cump) }, { l: '% bajo 90%', r: 1, f: s => s.pBajo === null ? '—' : F.pct0(s.pBajo) }, { l: 'Litros de más', r: 1, f: s => F.n0(s.lExc) }];
     body += rmSec(acc, '🏆 Sucursales con mejor cumplimiento', 'Sucursales con 3 o más unidades', mTable(sc, X.sucs.top));
     body += rmSec(MC.red, '⚠️ Sucursales con menor cumplimiento', 'Requieren plan de acción', mTable(sc, X.sucs.bot), X.sucs.bot[0] ? '<b>' + esc(X.sucs.bot[0].n) + '</b> es la sucursal más baja (' + F.pct(X.sucs.bot[0].cump) + ').' + (X.sucs.probl[0] ? ' La que tiene más unidades bajo 90% del ideal es <b>' + esc(X.sucs.probl[0].n) + '</b> (' + F.pct0(X.sucs.probl[0].pBajo) + ').' : '') : null);
   }
   const st4 = [['Óptimo ≥100%', X.stc.good, MC.grn], ['Aceptable 95–100%', X.stc.ok, '#5a9e3a'], ['Vigilancia 90–95%', X.stc.warn, MC.amb], ['Crítico <90%', X.stc.bad, MC.red]]; const mx4 = Math.max(1, ...st4.map(x => x[1]));
-  body += rmSec(acc, '🚦 Semáforo de unidades', F.n0(X.U.length) + ' unidades evaluadas', mTable([{ l: 'Estado', f: x => '<b style="color:' + x[2] + '">' + x[0] + '</b>' }, { l: 'Unidades', w: '45%', f: x => mBar(x[1], mx4, x[2]) }, { l: 'Cant.', r: 1, f: x => F.n0(x[1]) }, { l: '%', r: 1, f: x => F.pct0(div(x[1], X.U.length)) }], st4));
+  if (rmB(cfg, 'sem')) body += rmSec(acc, '🚦 Semáforo de unidades', F.n0(X.U.length) + ' unidades evaluadas', mTable([{ l: 'Estado', f: x => '<b style="color:' + x[2] + '">' + x[0] + '</b>' }, { l: 'Unidades', w: '45%', f: x => mBar(x[1], mx4, x[2]) }, { l: 'Cant.', r: 1, f: x => F.n0(x[1]) }, { l: '%', r: 1, f: x => F.pct0(div(x[1], X.U.length)) }], st4));
   const ct = X.crit.slice(0, T);
-  if (ct.length) { const mx = ct[0].exc; body += rmSec(MC.red, '🚨 Unidades críticas con más litros de más', 'Top ' + ct.length + ' de ' + F.n0(X.crit.length) + ' unidades debajo de 90% de su ideal', mTable([{ l: '#', r: 1, f: (u, i) => i + 1 }, { l: isL ? 'Económico' : 'Móvil', nw: 1, f: u => '<b>' + esc(u.id) + '</b>' }, { l: isL ? 'Región' : 'Suc.', f: u => esc(isL ? u.reg : u.suc) }, { l: isL ? 'Marca · modalidad' : 'Tipo', f: u => esc(u.tipo) }, { l: 'Km', r: 1, f: u => F.n0(u.km) }, { l: 'Real', r: 1, f: u => F.n2(u.rend) }, { l: 'Ideal', r: 1, f: u => F.n2(u.ideal) }, { l: 'Cumpl.', r: 1, f: u => rmPill(u.cump) }, { l: 'Litros de más', w: '16%', f: u => mBar(u.exc, mx, MC.red) + '<div style="font-size:11px;font-weight:bold;margin-top:2px">' + F.n0(u.exc) + ' L · ' + F.money(u.excImp) + '</div>' }], ct),
+  if (ct.length && rmB(cfg, 'crit')) { const mx = ct[0].exc; body += rmSec(MC.red, '🚨 Unidades críticas con más litros de más', 'Top ' + ct.length + ' de ' + F.n0(X.crit.length) + ' unidades debajo de 90% de su ideal', mTable([{ l: '#', r: 1, f: (u, i) => i + 1 }, { l: isL ? 'Económico' : 'Móvil', nw: 1, f: u => '<b>' + esc(u.id) + '</b>' }, { l: isL ? 'Región' : 'Suc.', f: u => esc(isL ? u.reg : u.suc) }, { l: isL ? 'Marca · modalidad' : 'Tipo', f: u => esc(u.tipo) }, { l: 'Km', r: 1, f: u => F.n0(u.km) }, { l: 'Real', r: 1, f: u => F.n2(u.rend) }, { l: 'Ideal', r: 1, f: u => F.n2(u.ideal) }, { l: 'Cumpl.', r: 1, f: u => rmPill(u.cump) }, { l: 'Litros de más', w: '16%', f: u => mBar(u.exc, mx, MC.red) + '<div style="font-size:11px;font-weight:bold;margin-top:2px">' + F.n0(u.exc) + ' L · ' + F.money(u.excImp) + '</div>' }], ct),
     'Estas ' + ct.length + ' unidades suman <b>' + F.n0(sum(ct, 'exc')) + ' litros de más (' + F.money(sum(ct, 'excImp')) + ')</b>, el ' + F.pct0(div(sum(ct, 'exc'), X.excL)) + ' del exceso total.'); }
-  if (X.best.length) body += rmSec(MC.grn, '⭐ Unidades destacadas', 'Las de mejor cumplimiento del mes: ¡felicidades a sus operadores!', mTable([{ l: '#', r: 1, f: (u, i) => i + 1 }, { l: isL ? 'Económico' : 'Móvil', nw: 1, f: u => '<b>' + esc(u.id) + '</b>' }, { l: isL ? 'Región' : 'Suc.', f: u => esc(isL ? u.reg : u.suc) }, { l: isL ? 'Marca · modalidad' : 'Tipo', f: u => esc(u.tipo) }, { l: 'Km', r: 1, f: u => F.n0(u.km) }, { l: 'Real', r: 1, f: u => F.n2(u.rend) }, { l: 'Ideal', r: 1, f: u => F.n2(u.ideal) }, { l: 'Cumpl.', r: 1, f: u => rmPill(u.cump) }], X.best));
+  if (X.best.length && rmB(cfg, 'best')) body += rmSec(MC.grn, '⭐ Unidades destacadas', 'Las de mejor cumplimiento del mes: ¡felicidades a sus operadores!', mTable([{ l: '#', r: 1, f: (u, i) => i + 1 }, { l: isL ? 'Económico' : 'Móvil', nw: 1, f: u => '<b>' + esc(u.id) + '</b>' }, { l: isL ? 'Región' : 'Suc.', f: u => esc(isL ? u.reg : u.suc) }, { l: isL ? 'Marca · modalidad' : 'Tipo', f: u => esc(u.tipo) }, { l: 'Km', r: 1, f: u => F.n0(u.km) }, { l: 'Real', r: 1, f: u => F.n2(u.rend) }, { l: 'Ideal', r: 1, f: u => F.n2(u.ideal) }, { l: 'Cumpl.', r: 1, f: u => rmPill(u.cump) }], X.best));
+  if (rmB(cfg, 'fuera')) body += rmFueraHTML(cfg, X);
+  if (isL && rmB(cfg, 'wia')) body += rmWiaHTML(cfg, X, acc);
+  if (isL && rmB(cfg, 'tk')) body += rmTkHTML(cfg, X, acc);
+  if (isL && rmB(cfg, 'sams')) body += rmSamsHTML(cfg, X);
+  if (rmB(cfg, 'ral')) body += rmRalHTML(cfg, X);
+  if (rmB(cfg, 'chof')) body += rmChofHTML(cfg, X, acc);
   // Combustible
   if (X.C.length) {
     const fmx = Math.max(...X.fu.map(x => x.lts));
-    body += rmSec('#e8a200', '⛽ Combustible del mes', F.n0(cs.c) + ' cargas · ' + F.n0(cs.lts) + ' L · ' + F.money(cs.imp) + ' · ' + F.money2(cs.precio) + '/L promedio', mTable([{ l: 'Fuente', f: x => '<b>' + esc(x.n) + '</b>' }, { l: 'Litros', w: '30%', f: x => mBar(x.lts, fmx, '#e8a200') }, { l: 'L', r: 1, nw: 1, f: x => F.n0(x.lts) }, { l: '% L', r: 1, f: x => F.pct0(x.pct) }, { l: 'Importe', r: 1, nw: 1, f: x => F.money(x.imp) }, { l: 'Precio/L', r: 1, nw: 1, f: x => F.money2(x.precio) }, { l: 'Unid.', r: 1, f: x => F.n0(x.u) }], X.fu),
+    if (rmB(cfg, 'comb')) body += rmSec('#e8a200', '⛽ Combustible del mes', F.n0(cs.c) + ' cargas · ' + F.n0(cs.lts) + ' L · ' + F.money(cs.imp) + ' · ' + F.money2(cs.precio) + '/L promedio', mTable([{ l: 'Fuente', f: x => '<b>' + esc(x.n) + '</b>' }, { l: 'Litros', w: '30%', f: x => mBar(x.lts, fmx, '#e8a200') }, { l: 'L', r: 1, nw: 1, f: x => F.n0(x.lts) }, { l: '% L', r: 1, f: x => F.pct0(x.pct) }, { l: 'Importe', r: 1, nw: 1, f: x => F.money(x.imp) }, { l: 'Precio/L', r: 1, nw: 1, f: x => F.money2(x.precio) }, { l: 'Unid.', r: 1, f: x => F.n0(x.u) }], X.fu),
       'El autoconsumo representa el <b>' + F.pct0(cs.pAuto) + '</b> de los litros' + (X.pA ? ' a ' + F.money2(X.pA) + '/L' : '') + (X.pE ? '; en ' + (isL ? 'gasolineras externas' : 'EDENRED') + ' el litro salió en ' + F.money2(X.pE) : '') + '.' + (X.ahorro > 1000 ? ' Si los litros externos se hubieran cargado al precio de autoconsumo, el ahorro sería de <b>' + F.money(X.ahorro) + '</b>.' : ''));
-    if (X.autoS.length) body += rmSec('#e8a200', 'Precio por sitio de autoconsumo', 'Del más barato al más caro', mTable([{ l: 'Sitio', f: x => '<b>' + esc(String(x.n).replace(/^AUTOCONSUMO /, '')) + '</b>' }, { l: 'Litros', r: 1, f: x => F.n0(x.lts) }, { l: 'Importe', r: 1, f: x => F.money(x.imp) }, { l: 'Precio/L', r: 1, f: x => '<b>' + F.money2(x.precio) + '</b>' }, { l: 'Cargas', r: 1, f: x => F.n0(x.c) }], X.autoS));
-    if (X.estT && X.estT.length) { const mx = X.estT[0].lts; const lE = sum(X.estA, 'lts'); body += rmSec('#e8a200', '⛽ Estaciones de servicio con más consumo', F.n0(X.estA.length) + ' estaciones EDENRED usadas en el mes · top 10 por litros', mTable([{ l: '#', r: 1, f: (x, i) => i + 1 }, { l: 'Estación', f: x => '<b>' + esc(x.n) + '</b>' }, { l: 'Litros', w: '24%', f: x => mBar(x.lts, mx, '#e8a200') }, { l: 'L', r: 1, nw: 1, f: x => F.n0(x.lts) }, { l: '% ext.', r: 1, f: x => F.pct0(div(x.lts, lE)) }, { l: 'Precio/L', r: 1, nw: 1, f: x => F.money2(x.precio) }, { l: 'Unid.', r: 1, f: x => F.n0(x.u) }], X.estT), 'Las 10 estaciones principales concentran el <b>' + F.pct0(div(sum(X.estT, 'lts'), lE)) + '</b> de los litros en EDENRED.' + (X.estCaras.length ? ' Las más caras con más de 1,000 L: ' + X.estCaras.slice(0, 3).map(x => '<b>' + esc(x.n) + '</b> (' + F.money2(x.precio) + '/L)').join(', ') + ' contra ' + F.money2(X.pE) + '/L promedio.' : '')); }
-    if (X.cReg.length > 1) { const mx = X.cReg[0].imp; body += rmSec('#e8a200', 'Gasto por región', 'Todas las fuentes', mTable([{ l: 'Región', f: x => '<b>' + esc(x.n) + '</b>' }, { l: 'Gasto', w: '30%', f: x => mBar(x.imp, mx, '#e8a200') }, { l: '$', r: 1, nw: 1, f: x => F.money(x.imp) }, { l: 'Litros', r: 1, f: x => F.n0(x.lts) }, { l: 'Precio/L', r: 1, f: x => F.money2(x.precio) }, { l: 'Unid.', r: 1, f: x => F.n0(x.u) }], X.cReg)); }
-    if (X.cpu.length) body += rmSec('#e8a200', 'Unidades con mayor gasto', 'Top 10 del mes', mTable([{ l: '#', r: 1, f: (x, i) => i + 1 }, { l: isL ? 'Económico' : 'Móvil', f: x => '<b>' + esc(x.n) + '</b>' }, { l: 'Región', f: x => esc(regionOf(a, x.n) || '') }, { l: 'Cargas', r: 1, f: x => F.n0(x.c) }, { l: 'Litros', r: 1, f: x => F.n0(x.lts) }, { l: 'Importe', r: 1, f: x => F.money(x.imp) }], X.cpu));
+    if (X.autoS.length && rmB(cfg, 'auto')) body += rmSec('#e8a200', 'Precio por sitio de autoconsumo', 'Del más barato al más caro', mTable([{ l: 'Sitio', f: x => '<b>' + esc(String(x.n).replace(/^AUTOCONSUMO /, '')) + '</b>' }, { l: 'Litros', r: 1, f: x => F.n0(x.lts) }, { l: 'Importe', r: 1, f: x => F.money(x.imp) }, { l: 'Precio/L', r: 1, f: x => '<b>' + F.money2(x.precio) + '</b>' }, { l: 'Cargas', r: 1, f: x => F.n0(x.c) }], X.autoS));
+    if (X.estT && X.estT.length && rmB(cfg, 'est')) { const mx = X.estT[0].lts; const lE = sum(X.estA, 'lts'); body += rmSec('#e8a200', '⛽ Estaciones de servicio con más consumo', F.n0(X.estA.length) + ' estaciones EDENRED usadas en el mes · top 10 por litros', mTable([{ l: '#', r: 1, f: (x, i) => i + 1 }, { l: 'Estación', f: x => '<b>' + esc(x.n) + '</b>' }, { l: 'Litros', w: '24%', f: x => mBar(x.lts, mx, '#e8a200') }, { l: 'L', r: 1, nw: 1, f: x => F.n0(x.lts) }, { l: '% ext.', r: 1, f: x => F.pct0(div(x.lts, lE)) }, { l: 'Precio/L', r: 1, nw: 1, f: x => F.money2(x.precio) }, { l: 'Unid.', r: 1, f: x => F.n0(x.u) }], X.estT), 'Las 10 estaciones principales concentran el <b>' + F.pct0(div(sum(X.estT, 'lts'), lE)) + '</b> de los litros en EDENRED.' + (X.estCaras.length ? ' Las más caras con más de 1,000 L: ' + X.estCaras.slice(0, 3).map(x => '<b>' + esc(x.n) + '</b> (' + F.money2(x.precio) + '/L)').join(', ') + ' contra ' + F.money2(X.pE) + '/L promedio.' : '')); }
+    if (X.cReg.length > 1 && rmB(cfg, 'creg')) { const mx = X.cReg[0].imp; body += rmSec('#e8a200', 'Gasto por región', 'Todas las fuentes', mTable([{ l: 'Región', f: x => '<b>' + esc(x.n) + '</b>' }, { l: 'Gasto', w: '30%', f: x => mBar(x.imp, mx, '#e8a200') }, { l: '$', r: 1, nw: 1, f: x => F.money(x.imp) }, { l: 'Litros', r: 1, f: x => F.n0(x.lts) }, { l: 'Precio/L', r: 1, f: x => F.money2(x.precio) }, { l: 'Unid.', r: 1, f: x => F.n0(x.u) }], X.cReg)); }
+    if (X.cpu.length && rmB(cfg, 'cpu')) body += rmSec('#e8a200', 'Unidades con mayor gasto', 'Top 10 del mes', mTable([{ l: '#', r: 1, f: (x, i) => i + 1 }, { l: isL ? 'Económico' : 'Móvil', f: x => '<b>' + esc(x.n) + '</b>' }, { l: 'Región', f: x => esc(regionOf(a, x.n) || '') }, { l: 'Cargas', r: 1, f: x => F.n0(x.c) }, { l: 'Litros', r: 1, f: x => F.n0(x.lts) }, { l: 'Importe', r: 1, f: x => F.money(x.imp) }], X.cpu));
   }
-  if (!isL && (X.csr.length || X.rsc.length)) {
+  if (!isL && (X.csr.length || X.rsc.length) && rmB(cfg, 'casos')) {
     const cc = [{ l: 'Móvil', f: r => '<b>' + esc(r.movil) + '</b>' }, { l: 'Suc.', f: r => esc(r.suc) }, { l: 'Región', f: r => esc(r.region) }, { l: 'Tipo', f: r => esc(r.desc) }, { l: 'Km', r: 1, f: r => F.n1(r.km) }, { l: 'Litros', r: 1, f: r => F.n1(r.lts) }, { l: '$', r: 1, f: r => F.money(r.imp) }];
     body += rmSec(MC.amb, '🔎 Casos a revisar', X.csr.length + ' con carga sin recorrido · ' + X.rsc.length + ' con recorrido sin carga', (X.csr.length ? '<div style="font-family:Arial,sans-serif;font-size:12.5px;font-weight:bold;margin:2px 0 6px">Carga sin recorrido (' + F.n0(sum(X.csr, 'lts')) + ' L · ' + F.money(sum(X.csr, 'imp')) + ')</div>' + mTable(cc, X.csr.slice(0, T)) : '') + (X.rsc.length ? '<div style="font-family:Arial,sans-serif;font-size:12.5px;font-weight:bold;margin:14px 0 6px">Recorrido sin carga (' + F.n0(sum(X.rsc, 'km')) + ' km)</div>' + mTable(cc, X.rsc.slice(0, T)) : ''), 'Una carga sin recorrido puede ser GPS sin reportar, unidad detenida o uso indebido de la tarjeta; un recorrido sin carga suele ser carga registrada a otra unidad.');
   }
@@ -6654,6 +6815,13 @@ async function rmXlsx(cfg, X) {
   X.groups.forEach(G => SH.push([G.lab.replace(/[\/\\?*\[\]:]/g, '-').slice(0, 28), g(G.list, G.lab)]));
   if (X.sucAll.length) SH.push(['Sucursales', g(X.sucAll, 'Sucursal')]);
   SH.push(['Unidades', X.U.slice().sort((a, b) => a.cump - b.cump).map(u => ({ [isL ? 'Económico' : 'Móvil']: u.id, Región: u.reg, Sucursal: u.suc, [isL ? 'Marca · modalidad' : 'Tipo']: u.tipo, Km: r3(u.km), Litros: r3(u.lts), 'Rend. real': r3(u.rend), Ideal: r3(u.ideal), 'Cumplimiento %': r3(u.cump * 100), Estado: statusOf(u.cump).t, 'Litros sobre ideal': r3(u.exc), 'Costo del exceso': r3(u.excImp) }))]);
+  if (X.uni) SH.push(['Universo', X.uni.map(g => ({ Grupo: g.n, Unidades: g.u, 'Evaluadas vs ideal': g.ev, Km: r3(g.km), Litros: r3(g.lts), 'km/L': r3(g.rend), Gasto: r3(g.imp) }))]);
+  if (X.fuera && X.fuera.length) SH.push(['Fuera de evaluación', X.fuera.map(u => ({ [isL ? 'Económico' : 'Móvil']: u.id, Región: u.reg, [isL ? 'Marca' : 'Tipo']: u.tipo, Km: r3(u.km), Litros: r3(u.lts), 'km/L': r3(u.rend), Motivo: u.why }))]);
+  if (isL && X.wia && X.wia.length) SH.push(['No reporta Wialon', X.wia.map(u => ({ Económico: u.id, Región: u.reg, 'Marca · modalidad': u.tipo, Km: r3(u.km), Litros: r3(u.lts), 'Rend. real': r3(u.rend), Ideal: r3(u.ideal), 'Cumplimiento %': u.cump === null ? '' : r3(u.cump * 100) }))]);
+  if (isL && X.tk && X.tk.length) SH.push(['Torton y Kalmar', X.tk.map(u => ({ Económico: u.id, Tipo: u.marca, Región: u.reg, Km: r3(u.km), Litros: r3(u.lts), 'km/L': r3(u.rend), Gasto: r3(u.imp) }))]);
+  if (isL && X.samsL && X.samsL.length) SH.push(['Samsara vs manual', X.samsL.map(u => ({ Económico: u.id, Región: u.reg, Marca: u.tipo, Km: r3(u.km), Samsara: r3(u.rS), Manual: r3(u.rM), 'Diferencia %': r3(u.d * 100) }))]);
+  if (X.ral) { SH.push(['Ralentí por unidad', X.ral.byVeh.map(x => ({ [isL ? 'Económico' : 'Móvil']: x.n, Región: x.reg || '', Eventos: x.ev, Días: x.dias, Horas: r3(x.h), 'Evento más largo (min)': r3(x.largo), Litros: r3(x.lts), Costo: r3(x.imp) }))]); SH.push(['Ralentí por región', X.ral.byReg.map(x => ({ Región: x.n, Eventos: x.ev, Horas: r3(x.h), Litros: r3(x.lts), Costo: r3(x.imp), Unidades: x.veh }))]); SH.push(['Ralentí por lugar', X.ral.byGeo.map(x => ({ Lugar: x.n, Eventos: x.ev, Horas: r3(x.h), Litros: r3(x.lts), Unidades: x.veh }))]); if (X.ral.byCh.length) SH.push(['Ralentí por chofer', X.ral.byCh.map(x => ({ Chofer: x.n, Unidades: x.uni, Eventos: x.ev, Horas: r3(x.h), Litros: r3(x.lts), Costo: r3(x.imp) }))]); }
+  if (X.chof) SH.push(['Choferes', choferRows(cfg.a, X.p).map(r => ({ Número: r.num, Chofer: r.chofer, Km: r3(r.km), Litros: r3(r.lts), 'km/L': r3(div(r.km, r.lts)), 'Horas motor': r3(r.hm), 'Horas ralentí': r3(r.hr), '% ralentí': r3(r.pr) }))]);
   SH.push(['Tendencia', X.trend.map(t => ({ Mes: perLabel(t.p), 'Rend. real': r3(t.rend), Ideal: r3(t.ideal), 'Cumplimiento %': r3(t.cump * 100), Litros: r3(t.lts), Gasto: r3(t.imp) }))]);
   SH.push(['Combustible por fuente', X.fu.map(x => ({ Fuente: x.n, Cargas: x.c, Litros: r3(x.lts), '% litros': r3(x.pct * 100), Importe: r3(x.imp), 'Precio por litro': r3(x.precio), Unidades: x.u }))]);
   if (X.estA && X.estA.length) SH.push(['Estaciones', X.estA.map(x => ({ Estación: x.n, Cargas: x.c, Litros: r3(x.lts), Importe: r3(x.imp), 'Precio por litro': r3(x.precio), Unidades: x.u }))]);
